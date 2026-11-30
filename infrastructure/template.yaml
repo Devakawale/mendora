@@ -30,7 +30,9 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
-        AllowOrigins: ['http://localhost:5173']
+        AllowOrigins: 
+          - 'http://localhost:5173'
+          - 'https://main.d2eacupptbbuxv.amplifyapp.com'
         AllowHeaders: [authorization,content-type]
         AllowMethods: [GET,POST,PUT,PATCH,OPTIONS]
       Auth:
@@ -81,7 +83,9 @@ Resources:
       CorsConfiguration:
         CorsRules:
           - AllowedMethods: [PUT,HEAD]
-            AllowedOrigins: ['http://localhost:5173']
+            AllowedOrigins: 
+              - 'http://localhost:5173'
+              - 'https://main.d2eacupptbbuxv.amplifyapp.com'
             AllowedHeaders: ['*']
             MaxAge: 300
   UploadBucketPolicy:
