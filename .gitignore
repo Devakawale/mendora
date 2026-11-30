@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.aws-sam/
+.env
+.env.*
+!.env.example
+coverage/
+.DS_Store
+*.log
+repairer-demo-item.json
+repairer-key.json
+cognito-search.txt

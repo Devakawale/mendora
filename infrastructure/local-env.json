@@ -1,0 +1,5 @@
+{
+  "CreateRequestFunction": {"TABLE_REQUESTS":"MendoraRepairRequests","DIAGNOSIS_QUEUE_URL":""},
+  "ListRequestsFunction": {"TABLE_REQUESTS":"MendoraRepairRequests"},
+  "GetRequestFunction": {"TABLE_REQUESTS":"MendoraRepairRequests"}
+}

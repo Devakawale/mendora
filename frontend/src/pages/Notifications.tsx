@@ -1,0 +1,2 @@
+import { Bell } from "lucide-react";
+export default function Notifications(){return <><div className="welcome-row"><div><div className="eyebrow">STAY IN THE LOOP</div><h1>Notifications</h1><p>Important updates from your repair requests.</p></div></div><div className="panel empty-state"><div className="empty-icon"><Bell/></div><h3>You're all caught up</h3><p>New request, diagnosis, quotation and repair updates will appear here once connected to the backend.</p></div></>}

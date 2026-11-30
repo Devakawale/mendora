@@ -1,0 +1,293 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Mendora serverless repair intelligence platform
+Parameters:
+  BedrockModelId:
+    Type: String
+    Default: ''
+    Description: Set to a model ID enabled in this AWS region; leave empty until Bedrock access is enabled.
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 20
+    Tracing: Active
+    Environment:
+      Variables:
+        TABLE_USERS: !Ref UsersTable
+        TABLE_REQUESTS: !Ref RequestsTable
+        TABLE_REPAIRERS: !Ref RepairersTable
+        TABLE_QUOTES: !Ref QuotesTable
+        TABLE_HISTORY: !Ref HistoryTable
+        TABLE_NOTIFICATIONS: !Ref NotificationsTable
+        UPLOAD_BUCKET: !Ref UploadBucket
+        DIAGNOSIS_QUEUE_URL: !Ref DiagnosisQueue
+        BEDROCK_MODEL_ID: !Ref BedrockModelId
+        MAX_UPLOAD_BYTES: '8388608'
+Resources:
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['http://localhost:5173']
+        AllowHeaders: [authorization,content-type]
+        AllowMethods: [GET,POST,PUT,PATCH,OPTIONS]
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+              audience: [!Ref UserPoolClient]
+        DefaultAuthorizer: CognitoAuthorizer
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: MendoraUsers
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: MendoraWeb
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      VersioningConfiguration: {Status: Enabled}
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT,HEAD]
+            AllowedOrigins: ['http://localhost:5173']
+            AllowedHeaders: ['*']
+            MaxAge: 300
+  UploadBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref UploadBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt UploadBucket.Arn, !Sub '${UploadBucket.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': false}}
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: requestId, AttributeType: S}
+        - {AttributeName: customerId, AttributeType: S}
+        - {AttributeName: createdAt, AttributeType: S}
+      KeySchema: [{AttributeName: requestId, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: CustomerRequestsIndex
+          KeySchema: [{AttributeName: customerId, KeyType: HASH},{AttributeName: createdAt, KeyType: RANGE}]
+          Projection: {ProjectionType: ALL}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: userId, AttributeType: S}]
+      KeySchema: [{AttributeName: userId, KeyType: HASH}]
+      SSESpecification: {SSEEnabled: true}
+  RepairersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: userId, AttributeType: S}]
+      KeySchema: [{AttributeName: userId, KeyType: HASH}]
+      SSESpecification: {SSEEnabled: true}
+  QuotesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: quoteId, AttributeType: S}]
+      KeySchema: [{AttributeName: quoteId, KeyType: HASH}]
+      SSESpecification: {SSEEnabled: true}
+  HistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: requestId, AttributeType: S},{AttributeName: eventId, AttributeType: S}]
+      KeySchema: [{AttributeName: requestId, KeyType: HASH},{AttributeName: eventId, KeyType: RANGE}]
+      SSESpecification: {SSEEnabled: true}
+  NotificationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: userId, AttributeType: S},{AttributeName: createdAt, AttributeType: S}]
+      KeySchema: [{AttributeName: userId, KeyType: HASH},{AttributeName: createdAt, KeyType: RANGE}]
+      SSESpecification: {SSEEnabled: true}
+  DiagnosisDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  DiagnosisQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 900
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DiagnosisDLQ.Arn
+        maxReceiveCount: 3
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/health.handler
+      Events:
+        Health: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: /health, Method: GET, Auth: {Authorizer: NONE}}}
+  CreateRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/requests.create
+      Timeout: 15
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - SQSSendMessagePolicy: {QueueName: !GetAtt DiagnosisQueue.QueueName}
+      Events:
+        Create: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: /repair-requests, Method: POST}}
+  ListRequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/requests.list
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref RequestsTable}
+      Events:
+        List: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: /repair-requests, Method: GET}}
+  GetRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/requests.get
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref RequestsTable}
+      Events:
+        Get: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: '/repair-requests/{id}', Method: GET}}
+  UploadPresignFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/uploads.presign
+      Policies:
+        - S3WritePolicy: {BucketName: !Ref UploadBucket}
+        - DynamoDBReadPolicy: {TableName: !Ref RequestsTable}
+      Events:
+        Presign: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: /uploads/presign, Method: POST}}
+  UploadCompleteFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/uploads.complete
+      Policies:
+        - S3ReadPolicy: {BucketName: !Ref UploadBucket}
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+      Events:
+        Complete: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: /uploads/complete, Method: POST}}
+  DiagnosisWorker:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/diagnosis-worker.handler
+      Timeout: 150
+      MemorySize: 1024
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - S3ReadPolicy: {BucketName: !Ref UploadBucket}
+        - Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource: 
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+                - arn:aws:bedrock:*::foundation-model/amazon.nova-lite-v1:0
+      Events:
+        DiagnosisQueueEvent: {Type: SQS, Properties: {Queue: !GetAtt DiagnosisQueue.Arn, BatchSize: 1, FunctionResponseTypes: [ReportBatchItemFailures]}}
+  CreateQuoteFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/quotations.create
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref QuotesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+      Events:
+        Create: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: /quotations, Method: POST}}
+  DecideQuoteFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/quotations.decide
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref QuotesTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+      Events:
+        Decide: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: '/quotations/{id}/decision', Method: POST}}
+  LifecycleFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/lifecycle.update
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref HistoryTable}
+      Events:
+        Update: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: '/repair-requests/{id}/status', Method: PATCH}}
+  MatchingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/repairers.matches
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref RepairersTable}
+      Events:
+        Matches: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: '/repair-requests/{id}/matches', Method: GET}}
+  NotificationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend/
+      Handler: dist/handlers/notifications.list
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref NotificationsTable}
+      Events:
+        List: {Type: HttpApi, Properties: {ApiId: !Ref HttpApi, Path: /notifications, Method: GET}}
+Outputs:
+  ApiUrl: {Description: API base URL, Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'}
+  UserPoolId: {Value: !Ref UserPool}
+  UserPoolClientId: {Value: !Ref UserPoolClient}
+  UploadBucketName: {Value: !Ref UploadBucket}
+  DiagnosisQueueUrl: {Value: !Ref DiagnosisQueue}
+

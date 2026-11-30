@@ -1,0 +1,7 @@
+import { Link } from "react-router-dom";
+import { Plus, ArrowUpRight } from "lucide-react";
+import { demoRequests, isDemoMode } from "../lib/demo";
+import { useEffect,useState } from "react";
+import { api } from "../lib/api";
+import type { RepairRequest } from "../types";
+export default function Requests(){const [items,setItems]=useState<RepairRequest[]>(isDemoMode()?demoRequests:[]);const [error,setError]=useState("");useEffect(()=>{if(isDemoMode())return;api<{items:RepairRequest[]}>("/repair-requests").then(r=>setItems(r.items||[])).catch(e=>setError(e.message));},[]);return <><div className="welcome-row"><div><div className="eyebrow">YOUR REPAIR ACTIVITY</div><h1>Repair requests</h1><p>Every request, one clear place to follow progress.</p></div><Link className="btn btn-primary" to="/app/requests/new"><Plus size={16}/> New request</Link></div>{error&&<div className="notice">{error}</div>}<div className="panel">{items.length===0?<div className="empty-state"><h3>No requests to show</h3><p>When you report an appliance issue, it will appear here.</p></div>:items.map(r=><Link className="request-row" key={r.requestId} to={`/app/requests/${r.requestId}`}><div className="request-thumb">⌁</div><div className="request-main"><b>{r.applianceName} · {r.brand}</b><small>{r.symptoms}</small><span>{r.requestId} · {new Date(r.createdAt).toLocaleString()}</span></div><span className={`status status-${r.status.toLowerCase()}`}>{r.status.replaceAll("_"," ")}</span><ArrowUpRight size={16}/></Link>)}</div></>}
