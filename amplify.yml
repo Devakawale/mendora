@@ -1,0 +1,15 @@
+﻿version: 1
+applications:
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - cd .. && npm ci
+        build:
+          commands:
+            - cd .. && npm run build --workspace frontend
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
