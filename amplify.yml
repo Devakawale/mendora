@@ -5,11 +5,14 @@ applications:
       phases:
         preBuild:
           commands:
-            - cd .. && npm ci
+            - npm ci --prefix .
         build:
           commands:
-            - cd .. && npm run build --workspace frontend
+            - npm run build --workspace frontend --prefix .
       artifacts:
-        baseDirectory: dist
+        baseDirectory: frontend/dist
         files:
           - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*
